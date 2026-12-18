@@ -1,0 +1,126 @@
+package com.proyecto_final.triage.network
+
+import com.proyecto_final.triage.config.AppConfig
+import com.proyecto_final.triage.storage.TokenStorage
+import com.proyecto_final.triage.utils.parsearErroresDeCampo
+
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.put
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable
+data class PerfilResponse(
+    val nombre: String,
+    val apellido: String,
+    val tipoDocumento: String,
+    val numeroDocumento: String,
+    val fechaNacimiento: String? = null,
+    val generoBiologico: String? = null,
+    val generoConElQueSeIdentifica: String? = null,
+    val peso: Double? = null,
+    val alturaPersona: Int? = null,
+    val email: String? = null,
+    val telefono: String? = null,
+    val calle: String? = null,
+    val alturaDireccion: String? = null,
+    val piso: String? = null,
+    val codigoPostal: String? = null,
+    val ciudad: String? = null,
+    val provincia: String? = null
+)
+
+@Serializable
+data class PerfilUsuarioRequest(
+    val nombre: String,
+    val apellido: String,
+    val tipoDocumento: String,
+    val numeroDocumento: String,
+    val fechaNacimiento: String,
+    val generoBiologico: String,
+    val generoConElQueSeIdentifica: String,
+    val email: String,
+    val telefono: String,
+    val calle: String,
+    val alturaDireccion: String,
+    val piso: String? = null,
+    val codigoPostal: String,
+    val ciudad: String,
+    val provincia: String,
+    val peso: Double,
+    val alturaPersona: Int
+)
+
+sealed class PerfilUpdateResult {
+    data class Success(val perfil: PerfilResponse) : PerfilUpdateResult()
+    data class FieldErrors(val errors: Map<String, String>) : PerfilUpdateResult()
+    data class Error(val message: String) : PerfilUpdateResult()
+}
+
+private val json = Json { ignoreUnknownKeys = true }
+
+private val camposDelPerfil = setOf(
+    "nombre", "apellido", "tipoDocumento", "numeroDocumento", "fechaNacimiento",
+    "generoBiologico", "generoConElQueSeIdentifica", "email", "telefono", "calle",
+    "alturaDireccion", "piso", "codigoPostal", "ciudad", "provincia", "peso", "alturaPersona"
+)
+
+
+
+suspend fun obtenerPerfil(): Result<PerfilResponse> {
+    return try {
+        val response = httpClient.get("${AppConfig.baseUrl}/api/perfil")
+        if (response.status == HttpStatusCode.OK) {
+            val bodyText = response.bodyAsText()
+            val perfil = json.decodeFromString<PerfilResponse>(bodyText)
+            Result.success(perfil)
+        } else {
+            val bodyText = response.bodyAsText()
+            val errorResponse = json.decodeFromString<ErrorResponse>(bodyText)
+            Result.failure(Exception(errorResponse.error ?: "No se pudo obtener el perfil"))
+        }
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+}
+
+suspend fun actualizarPerfil(request: PerfilUsuarioRequest): PerfilUpdateResult {
+
+    return try {
+        val response = httpClient.put("${AppConfig.baseUrl}/api/perfil") {
+            contentType(ContentType.Application.Json)
+            setBody(request)
+        }
+
+        val bodyText = response.bodyAsText()
+
+        if (response.status.value in 200..299) {
+            val perfil = runCatching { json.decodeFromString<PerfilResponse>(bodyText) }.getOrNull()
+            return PerfilUpdateResult.Success(
+                perfil ?: PerfilResponse(
+                    nombre = request.nombre,
+                    apellido = request.apellido,
+                    tipoDocumento = request.tipoDocumento,
+                    numeroDocumento = request.numeroDocumento
+                )
+            )
+        }
+
+        val erroresDeCampo = parsearErroresDeCampo(bodyText, camposDelPerfil)
+        if (erroresDeCampo != null) {
+            return PerfilUpdateResult.FieldErrors(erroresDeCampo)
+        }
+
+        val errorResponse = runCatching { json.decodeFromString<ErrorResponse>(bodyText) }.getOrNull()
+        PerfilUpdateResult.Error(errorResponse?.error ?: "No se pudo actualizar el perfil")
+    } catch (e: Exception) {
+        PerfilUpdateResult.Error(e.message ?: "Error de conexión")
+    }
+}
